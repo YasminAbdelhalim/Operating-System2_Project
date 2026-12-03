@@ -135,7 +135,7 @@ These components define the communication contracts between the other modules.
 
 ## 5. Final Integration Contracts
 
-The following method signatures and data structures are the agreed interfaces between project components.
+The following method signatures and data structures are the required interfaces between project components.
 
 All team members must use these interfaces when implementing their assigned components.
 
@@ -247,12 +247,16 @@ public void shutdown();
 
 **Thread Count:**
 
-The number of worker threads must be based on the number of available processors.
+The worker-pool size must be based on the number of available processors and the number of submitted files.
 
 ```java
-int numberOfThreads =
-    Runtime.getRuntime().availableProcessors();
+int numberOfThreads = Math.min(
+    Runtime.getRuntime().availableProcessors(),
+    files.size()
+);
 ```
+
+If the file list is empty, no worker thread is required.
 
 A worker thread processes one or more files depending on the workload.
 
@@ -416,6 +420,8 @@ public String getShortestWord();
 
 The object must be immutable after construction.
 
+All fields must remain `private final`. No setters are allowed.
+
 ### 6.2 DirectoryStatistics
 
 Represents the aggregated statistics of all processed files.
@@ -431,6 +437,21 @@ private final String longestWord;
 private final String shortestWord;
 private final int processedFiles;
 private final int failedFiles;
+```
+
+**Constructor:**
+
+```java
+public DirectoryStatistics(
+    long totalWords,
+    long isCount,
+    long areCount,
+    long youCount,
+    String longestWord,
+    String shortestWord,
+    int processedFiles,
+    int failedFiles
+);
 ```
 
 **Required Getters:**
@@ -455,11 +476,20 @@ public int getFailedFiles();
 
 The object must be immutable and represent a consistent snapshot of the directory statistics.
 
+**Aggregation Meaning:**
+
+- `processedFiles` counts files that completed successfully.
+- `failedFiles` counts files that could not be processed.
+- Word totals and longest/shortest words include successfully processed files only.
+- A successfully processed empty file still increments `processedFiles`.
+- An empty file contributes zero to word counts and does not change the directory's longest or shortest word.
+- If no successfully processed file contains a valid word, directory longest and shortest values must be empty strings.
+
 ### 6.3 ProcessingListener
 
 Defines how processing updates are communicated to the GUI.
 
-**Interface:**
+**Final Interface:**
 
 ```java
 public interface ProcessingListener {
@@ -474,6 +504,7 @@ public interface ProcessingListener {
     void onFileFailed(
         File file,
         String errorMessage,
+        DirectoryStatistics directoryStatistics,
         int completedFiles,
         int totalFiles
     );
@@ -483,6 +514,8 @@ public interface ProcessingListener {
 ```
 
 The listener must be used to communicate results and progress without directly coupling the ThreadManager to Swing components.
+
+The `DirectoryStatistics` argument in `onFileFailed` is required so the GUI can receive the updated failed-file count and directory snapshot.
 
 ---
 
@@ -495,6 +528,12 @@ All team members must implement and follow the same rules.
 ### 7.1 English-Only Words
 
 Only English letters (`A-Z`) are considered valid word characters.
+
+The exact tokenization pattern is:
+
+```java
+[A-Za-z]+
+```
 
 Characters outside this range separate words.
 
@@ -509,10 +548,18 @@ Examples:
 | `Hello-world` | `hello`, `world` |
 | `123` | Not a word |
 | `Hello!` | `hello` |
+| `don't` | `don`, `t` |
+| `Hello_World` | `hello`, `world` |
 
 ### 7.2 Case-Insensitive Counting
 
 Words are counted without distinguishing between uppercase and lowercase letters.
+
+Every matched word must be converted to lowercase using:
+
+```java
+word.toLowerCase(Locale.ROOT);
+```
 
 For example:
 
@@ -541,11 +588,13 @@ Examples:
 | `your` | Not you |
 | `area` | Not are |
 | `island` | Not is |
+| `younger` | Not you |
 
 ### 7.4 Longest and Shortest Words
 
 - Longest and shortest words must use the same English-only word definition.
-- If multiple words have the same length, select the alphabetically first word.
+- All words are compared in lowercase.
+- If multiple words have the same length, select the alphabetically first word using normal lexicographical order.
 - If a file contains no valid words, both values must be empty strings.
 
 ### 7.5 Encoding
@@ -579,6 +628,8 @@ The following rules must be respected throughout the implementation.
 8. Statistics must be reset before starting a new processing run.
 9. Worker threads must be properly shut down when processing is finished or cancelled.
 10. Each file must be processed only once per processing run.
+11. A file cancelled before its processing task starts is not considered a failed file.
+12. A successfully processed empty file is still considered a processed file.
 
 ---
 
@@ -608,6 +659,8 @@ Operating-System2_Project/
 ```
 
 All Java source files are located directly inside `src` and use the default package unless the entire team agrees to a coordinated package structure change.
+
+No individual member should introduce a different package structure.
 
 ---
 
@@ -677,6 +730,7 @@ The complete application must be tested against the following scenarios.
 - [ ] Scan only the selected directory when subdirectories are disabled.
 - [ ] Scan nested directories when subdirectories are enabled.
 - [ ] Handle invalid directory paths.
+- [ ] Handle inaccessible directories.
 
 ### File Processing
 
@@ -685,10 +739,13 @@ The complete application must be tested against the following scenarios.
 - [ ] Handle uppercase and lowercase words.
 - [ ] Avoid counting substrings.
 - [ ] Handle punctuation, digits, and symbols.
+- [ ] Handle apostrophes and underscores as separators.
 - [ ] Calculate the longest word correctly.
 - [ ] Calculate the shortest word correctly.
+- [ ] Apply alphabetical tie-breaking.
 - [ ] Handle empty files.
 - [ ] Handle unreadable files.
+- [ ] Read files using UTF-8.
 
 ### Multithreading
 
@@ -698,6 +755,9 @@ The complete application must be tested against the following scenarios.
 - [ ] Verify thread-safe statistics aggregation.
 - [ ] Verify correct progress updates.
 - [ ] Verify that one failed file does not stop other workers.
+- [ ] Verify cancellation behavior.
+- [ ] Verify that cancelled tasks are not counted as failed files.
+- [ ] Verify that completion is reported exactly once.
 
 ### GUI
 
@@ -708,6 +768,7 @@ The complete application must be tested against the following scenarios.
 - [ ] Display directory-level statistics.
 - [ ] Update results in real time.
 - [ ] Keep the interface responsive.
+- [ ] Update Swing components only on the EDT.
 - [ ] Display processing completion and errors.
 
 ### Integration
@@ -715,7 +776,10 @@ The complete application must be tested against the following scenarios.
 - [ ] All components use the approved method signatures.
 - [ ] Shared models are consistent across components.
 - [ ] Listener callbacks correctly communicate updates.
+- [ ] Failure callbacks include the updated directory statistics snapshot.
 - [ ] Directory statistics match the sum of successfully processed files.
+- [ ] Empty input is handled correctly.
+- [ ] A new run resets previous statistics and GUI data.
 - [ ] The complete application runs successfully from `Main.java`.
 
 ---
@@ -731,11 +795,15 @@ All team members must review and approve:
 - Shared data models.
 - Word counting rules.
 - Synchronization and communication rules.
+- Thread execution and cancellation behavior.
+- GUI update rules.
 - Git collaboration workflow.
 
 After team approval, these contracts become the agreed implementation standard.
 
-Any proposed changes affecting shared interfaces, data models, or component communication must be discussed and approved by all affected team members before implementation.
+Any proposed changes affecting shared interfaces, data models, word tokenization, thread lifecycle, or component communication must be discussed and approved by all affected team members before implementation.
+
+The README must be updated whenever an approved contract change is made.
 
 **The goal is to allow every team member to work independently while ensuring that all components integrate into one consistent application.**
 
@@ -749,6 +817,250 @@ Any proposed changes affecting shared interfaces, data models, or component comm
 - Java File I/O
 - Git
 - GitHub
+
+---
+
+## 14. Binding Integration Decisions
+
+This section completes the contracts in Sections 5–8. It is part of the same project specification and must be followed by every team member.
+
+If an earlier section is less specific or conflicts with a rule in this section, the more specific rule in this section takes precedence.
+
+### 14.1 Package and Source-File Rules
+
+- All Java source files must remain directly inside `src/`.
+- All classes and interfaces must use the default package (no `package` declaration).
+- Do not create a named package for the GUI or any other component.
+- Use the standard Java imports required by each class.
+- Shared class and method names must match this README exactly, including capitalization.
+
+### 14.2 FileStatistics — Complete Contract
+
+The constructor and getters are exactly:
+
+```java
+public FileStatistics(
+    File file,
+    long totalWords,
+    long isCount,
+    long areCount,
+    long youCount,
+    String longestWord,
+    String shortestWord
+);
+
+public File getFile();
+public long getTotalWords();
+public long getIsCount();
+public long getAreCount();
+public long getYouCount();
+public String getLongestWord();
+public String getShortestWord();
+```
+
+All fields remain `private final`. The object must not expose setters or mutable state.
+
+### 14.3 DirectoryStatistics — Complete Contract
+
+The constructor is:
+
+```java
+public DirectoryStatistics(
+    long totalWords,
+    long isCount,
+    long areCount,
+    long youCount,
+    String longestWord,
+    String shortestWord,
+    int processedFiles,
+    int failedFiles
+);
+```
+
+Required getters:
+
+```java
+public long getTotalWords();
+public long getIsCount();
+public long getAreCount();
+public long getYouCount();
+public String getLongestWord();
+public String getShortestWord();
+public int getProcessedFiles();
+public int getFailedFiles();
+```
+
+All fields must be `private final`. The object is an immutable snapshot. It must not contain references to mutable aggregation collections.
+
+### 14.4 StatisticsManager — Exact Behavior
+
+The public methods are:
+
+```java
+public synchronized DirectoryStatistics addFileStatistics(
+    FileStatistics statistics
+);
+
+public synchronized DirectoryStatistics recordFailedFile();
+
+public synchronized DirectoryStatistics getSnapshot();
+
+public synchronized void reset();
+```
+
+Rules:
+
+1. `addFileStatistics` adds the supplied file's counts exactly once and increments `processedFiles` once.
+2. `recordFailedFile` increments `failedFiles` once and returns the updated immutable snapshot.
+3. `getSnapshot` returns a new immutable snapshot of the current aggregate state.
+4. `reset` clears all counts, word values, and file counters before a new run.
+5. The manager is the only component allowed to mutate directory-level aggregate state.
+6. The manager compares words using the same case-normalized English-only rule used by FileProcessor. When lengths are equal, the alphabetically first lowercase word is selected.
+7. Do not add the same file's result more than once. ThreadManager is responsible for submitting each input file once per run.
+
+### 14.5 ProcessingListener — Final Callback Signatures
+
+Use this exact interface:
+
+```java
+public interface ProcessingListener {
+
+    void onFileProcessed(
+        FileStatistics fileStatistics,
+        DirectoryStatistics directoryStatistics,
+        int completedFiles,
+        int totalFiles
+    );
+
+    void onFileFailed(
+        File file,
+        String errorMessage,
+        DirectoryStatistics directoryStatistics,
+        int completedFiles,
+        int totalFiles
+    );
+
+    void onAllCompleted();
+}
+```
+
+Callback rules:
+
+- `onFileProcessed` is called once for each successfully processed file, after its result has been added to StatisticsManager.
+- `onFileFailed` is called once for each file that fails, after `recordFailedFile()` has updated the aggregate snapshot.
+- `completedFiles` counts finished attempts: successful plus failed files. It does not count files that are still running or have been cancelled before processing.
+- `totalFiles` is the number of files submitted for that run.
+- `onAllCompleted` is called exactly once after all submitted tasks have either finished or been cancelled and the run has settled. It is also called when the submitted list is empty.
+- The listener must not assume callbacks arrive in file-list order because workers run concurrently.
+
+### 14.6 ThreadManager — Execution and Lifecycle Rules
+
+The constructor and public methods are:
+
+```java
+public ThreadManager(
+    FileProcessor fileProcessor,
+    StatisticsManager statisticsManager
+);
+
+public void processFiles(
+    List<File> files,
+    ProcessingListener listener
+);
+
+public void cancelProcessing();
+
+public void shutdown();
+```
+
+Execution rules:
+
+1. `processFiles` starts processing asynchronously and returns without waiting for all files to finish.
+2. The worker-pool size is `min(Runtime.getRuntime().availableProcessors(), files.size())` when the list is not empty. If the list is empty, no worker thread is required.
+3. Each file in the supplied list is submitted exactly once during that run.
+4. Each worker calls `FileProcessor.processFile(file)` for its assigned file.
+5. After a successful result, ThreadManager calls `StatisticsManager.addFileStatistics(result)` and then invokes `onFileProcessed` with the returned snapshot.
+6. If processing throws an `IOException` or another file-specific exception, ThreadManager records the failure using `recordFailedFile()` and invokes `onFileFailed`. One file failure must not stop other files.
+7. ThreadManager must not update Swing components or calculate statistics itself.
+8. Do not run two processing runs concurrently on the same ThreadManager instance. A new run may start only after the previous run has settled.
+9. The listener must be non-null. The supplied file list must be treated as input for that run and must not be modified by ThreadManager.
+10. After all tasks settle, invoke `onAllCompleted` exactly once.
+
+**Cancellation and shutdown:**
+
+- `cancelProcessing` requests cancellation of the current run and prevents queued, not-yet-started tasks from beginning where possible.
+- A task already reading a file may finish if it cannot be interrupted safely.
+- A task cancelled before it starts is not a failed file and does not increment `failedFiles`.
+- Cancelled-before-start tasks do not increment `completedFiles`.
+- `onAllCompleted` is still invoked once after the run has settled.
+- `shutdown` releases the executor resources and prevents new processing runs. It must not be used as a substitute for the normal completion callback.
+
+### 14.7 FileProcessor — Exact Word-Tokenization Rule
+
+FileProcessor must read text using UTF-8 and identify words using the regular-expression pattern:
+
+```java
+[A-Za-z]+
+```
+
+For each match:
+
+- Convert the word to lowercase using `Locale.ROOT` before comparison and before storing longest/shortest values.
+- Increment total words once.
+- Increment the relevant special-word count only when the complete matched token equals `is`, `are`, or `you`.
+- Punctuation, whitespace, digits, underscores, and all non-English letters act as separators; they are not part of a word.
+- For equal-length longest or shortest candidates, choose the alphabetically first lowercase word using normal lexicographical order.
+
+This tokenization rule is authoritative for total words, special-word counts, and longest/shortest calculations.
+
+### 14.8 GUI and Event Dispatch Thread Rules
+
+- The GUI communicates with ThreadManager through the ProcessingListener contract; ThreadManager must not depend on or call MainFrame directly.
+- The listener implementation must forward every Swing component update to the Event Dispatch Thread using `SwingUtilities.invokeLater` or an equivalent EDT-safe mechanism.
+- File rows are updated from `onFileProcessed`; failures are shown from `onFileFailed`.
+- Directory summary values and progress are refreshed from the snapshot and progress arguments supplied by each callback.
+- The GUI must remain responsive while scanning and processing. Swing components must never be updated directly from worker threads.
+- The selected directory's detected file names must be displayed before or as processing begins, as required by the project brief.
+
+### 14.9 Empty Input, Invalid Directory, and Run Reset
+
+- If DirectoryScanner returns an empty list, the GUI must display an appropriate message and the run must finish without creating worker threads.
+- DirectoryScanner's existing public method returns an empty list when the supplied path is null, blank, invalid, not a directory, or inaccessible. It does not throw an exception for these validation cases.
+- Before a new processing run, the coordinator must call `StatisticsManager.reset()` and clear the previous run's GUI rows and progress.
+- A new run must not begin while another run on the same ThreadManager is active.
+- Each run starts its progress counters at zero.
+
+### 14.10 Ownership and Change-Control Rules
+
+The file ownership table in Section 4 is authoritative:
+
+- Yasmin: `DirectoryScanner.java`
+- Hassan: `ThreadManager.java`
+- Amira: `FileProcessor.java`
+- Salma: `StatisticsManager.java`
+- Menna: `MainFrame.java`
+- Nourhan: `Main.java`, `FileStatistics.java`, `DirectoryStatistics.java`, `ProcessingListener.java`, integration tests, and README
+
+Only the assigned owner edits their assigned implementation file. If another member finds a defect, they report it to the owner instead of independently editing that file.
+
+Any change to a public constructor, method signature, callback, shared model field, tokenization rule, or component responsibility requires agreement from all affected team members before code is changed. The README must be updated in the same agreed change so it remains the single source of truth.
+
+---
+
+## 15. Contract Compliance Checklist
+
+Before marking a component ready for integration, its owner must verify:
+
+- [ ] The class name, constructor, and public method signatures match this README exactly.
+- [ ] The class is in `src/` and uses the default package.
+- [ ] The component performs only its assigned responsibility.
+- [ ] Inputs, outputs, exceptions, and edge cases follow the documented rules.
+- [ ] Shared data is passed through the documented model objects.
+- [ ] No component directly modifies another component's private state or owned files.
+- [ ] The component compiles with the shared model/interface contracts.
+- [ ] Its owner has tested the required success and failure cases.
+
+The integration owner must verify that all components compile and work together against these contracts before the project is considered complete.
 
 ---
 
